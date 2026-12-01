@@ -2,13 +2,14 @@ name: Update GitHub Graph Backup
 
 on:
   schedule:
-    # Körs kl 00:00 varje söndag
+    # Körs kl 00:00 (UTC) varje dag
     - cron: '0 0 * * *'
   # Gör det möjligt att köra den manuellt
   workflow_dispatch:
 
 permissions:
   contents: write
+  pull-requests: write
 
 jobs:
   update-graph:
@@ -20,24 +21,32 @@ jobs:
       - name: Download new graph image
         run: |
           # Laddar ner grafen som SVG med din lila färgkod (6366f1)
-          curl -o images/github-static.svg "https://ghchart.rshah.org/6366f1/Jocke-1994"
+          curl -fsSL -o images/github-static.svg "https://ghchart.rshah.org/6366f1/Jocke-1994"
 
       - name: Check if image changed
         id: check_changes
         run: |
-          # Kollar om filen ändrats (nu mot .svg)
           if [[ -n $(git status -s images/github-static.svg) ]]; then
-            echo "changed=true" >> $GITHUB_OUTPUT
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "changed=false" >> $GITHUB_OUTPUT
+            echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Commit and Push changes
+      # main är skyddad av ett ruleset som kräver PR, så vi kan inte pusha direkt.
+      # I stället: ny gren -> PR -> squash-merge (rulesetet kräver inga checkar eller granskningar).
+      - name: Open and merge PR
         if: steps.check_changes.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git config --global user.name 'GitHub Action'
-          git config --global user.email 'action@github.com'
-          # Lägger till den nya SVG-filen
+          branch="auto/update-graph-$(date -u +%Y%m%d%H%M%S)"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$branch"
           git add images/github-static.svg
-          git commit -m "Auto-update GitHub contribution graph"
-          git push
+          git commit -m "chore: uppdatera GitHub-grafen"
+          git push -u origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "chore: uppdatera GitHub-grafen" \
+            --body "Automatisk uppdatering av bidragsgrafen."
+          gh pr merge "$branch" --squash --delete-branch
